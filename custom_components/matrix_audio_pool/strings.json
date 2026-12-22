@@ -1,0 +1,150 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Matrix Audio Pool",
+        "description": "Create a dynamic audio stream pool hub. After setup, open Configure to add physical decoder slots and logical rooms.",
+        "data": {
+          "name": "Hub name",
+          "idle_timeout_minutes": "Auto-off idle rooms after (minutes)",
+          "quiet_hours_enabled": "Enable quiet-hours wake volume",
+          "quiet_hour_start": "Quiet hours start (0-23)",
+          "quiet_hour_end": "Quiet hours end (0-23)",
+          "reclaim_when_single_slot": "Automatically hand over when only 1 slot is enabled"
+        }
+      }
+    },
+    "error": {
+      "empty_name": "Name cannot be empty."
+    },
+    "abort": {
+      "already_configured": "A Matrix Audio Pool hub with this name is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Matrix Audio Pool",
+        "description": "Manage physical stream slots, logical rooms, and pool settings.",
+        "menu_options": {
+          "add_slot": "Add stream slot",
+          "toggle_slots": "Enable or disable stream slots",
+          "remove_slot": "Remove stream slot",
+          "add_room": "Add room",
+          "edit_room": "Edit room",
+          "remove_room": "Remove room",
+          "settings": "Pool settings"
+        }
+      },
+      "add_slot": {
+        "title": "Add Stream Slot",
+        "description": "Map a physical audio decoder/streamer entity to a matrix input.",
+        "data": {
+          "name": "Slot name",
+          "decoder_entity": "Decoder media player",
+          "routing_mode": "Matrix routing mode",
+          "source_name": "Matrix source name (required for Select Source mode)",
+          "input_channel": "Matrix input channel number (optional)",
+          "enabled": "Enabled"
+        }
+      },
+      "toggle_slots": {
+        "title": "Enable / Disable Stream Slots",
+        "description": "Select which configured physical decoder slots are active in the pool.",
+        "data": {
+          "enabled_slots": "Active stream slots"
+        }
+      },
+      "remove_slot": {
+        "title": "Remove Stream Slot",
+        "description": "Select a stream slot to remove from the pool.",
+        "data": {
+          "slot_id": "Stream slot"
+        }
+      },
+      "add_room": {
+        "title": "Add Room",
+        "description": "Create a logical room backed by one or more matrix output zones (and an optional external AVR).",
+        "data": {
+          "name": "Room name",
+          "matrix_zones": "Matrix output zone(s)",
+          "icon": "Icon",
+          "wake_vol_day": "Daytime wake volume",
+          "wake_vol_night": "Quiet-hours wake volume",
+          "max_vol": "Maximum allowed volume",
+          "avr_entity": "External AVR media player (optional)",
+          "avr_source": "External AVR input source (required when AVR is set)",
+          "avr_matrix_unity": "Lock matrix line-out zone to 100% unity for AVR",
+          "avr_wake_trigger_day": "AVR daytime volume-cap trigger",
+          "avr_wake_trigger_night": "AVR quiet-hours volume-cap trigger",
+          "avr_wake_timeout_s": "AVR wake timeout (seconds)"
+        }
+      },
+      "edit_room": {
+        "title": "Edit Room",
+        "description": "Select a room to edit.",
+        "data": {
+          "room_id": "Room"
+        }
+      },
+      "edit_room_form": {
+        "title": "Edit Room Configuration",
+        "description": "Update matrix zones, volume limits, or external AVR settings for this room.",
+        "data": {
+          "name": "Room name",
+          "matrix_zones": "Matrix output zone(s)",
+          "icon": "Icon",
+          "wake_vol_day": "Daytime wake volume",
+          "wake_vol_night": "Quiet-hours wake volume",
+          "max_vol": "Maximum allowed volume",
+          "avr_entity": "External AVR media player (optional)",
+          "avr_source": "External AVR input source (required when AVR is set)",
+          "avr_matrix_unity": "Lock matrix line-out zone to 100% unity for AVR",
+          "avr_wake_trigger_day": "AVR daytime volume-cap trigger",
+          "avr_wake_trigger_night": "AVR quiet-hours volume-cap trigger",
+          "avr_wake_timeout_s": "AVR wake timeout (seconds)"
+        }
+      },
+      "remove_room": {
+        "title": "Remove Room",
+        "description": "Select a room to remove. Its entity and device will be cleaned up automatically.",
+        "data": {
+          "room_id": "Room"
+        }
+      },
+      "settings": {
+        "title": "Pool Settings",
+        "description": "Configure idle release timeout, quiet hours, and single-slot handover behavior.",
+        "data": {
+          "idle_timeout_minutes": "Auto-off idle rooms after (minutes)",
+          "quiet_hours_enabled": "Enable quiet-hours wake volume",
+          "quiet_hour_start": "Quiet hours start (0-23)",
+          "quiet_hour_end": "Quiet hours end (0-23)",
+          "reclaim_when_single_slot": "Automatically hand over when only 1 slot is enabled"
+        }
+      }
+    },
+    "error": {
+      "empty_name": "Name cannot be empty.",
+      "required": "This field is required.",
+      "duplicate_decoder": "This decoder entity is already assigned to another slot.",
+      "source_name_required": "Matrix source name is required for Select Source routing mode.",
+      "no_slots_enabled": "At least one stream slot must remain enabled.",
+      "matrix_zones_required": "Select at least one matrix output zone.",
+      "avr_source_required": "External AVR source is required when an external AVR entity is set.",
+      "volume_exceeds_max": "Wake volume cannot exceed maximum allowed volume."
+    },
+    "abort": {
+      "no_slots": "No stream slots are configured yet.",
+      "no_rooms": "No rooms are configured yet."
+    }
+  },
+  "selector": {
+    "routing_mode": {
+      "options": {
+        "select_source": "Universal Select Source (media_player.select_source)",
+        "triad_ams": "Triad AMS Native (triad_ams.turn_on_with_source)"
+      }
+    }
+  }
+}

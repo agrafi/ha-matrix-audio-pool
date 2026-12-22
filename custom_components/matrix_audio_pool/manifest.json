@@ -1,0 +1,17 @@
+{
+  "domain": "matrix_audio_pool",
+  "name": "Matrix Audio Pool",
+  "after_dependencies": [
+    "music_assistant"
+  ],
+  "codeowners": [
+    "@agrafi"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/agrafi/ha-matrix-audio-pool",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/agrafi/ha-matrix-audio-pool/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}
