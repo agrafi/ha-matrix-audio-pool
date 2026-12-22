@@ -83,6 +83,7 @@ class MatrixRoomMediaPlayer(MediaPlayerEntity):
         if self._unsub is not None:
             self._unsub()
             self._unsub = None
+        await super().async_will_remove_from_hass()
 
     @callback
     def _handle_update(self) -> None:

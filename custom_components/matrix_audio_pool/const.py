@@ -141,12 +141,16 @@ class RoomSpec:
         max_v = min(1.0, max(0.05, float(data.get("max_vol", DEFAULT_MAX_VOL))))
         wake_d = min(max_v, max(0.0, float(data.get("wake_vol_day", DEFAULT_WAKE_VOL_DAY))))
         wake_n = min(max_v, max(0.0, float(data.get("wake_vol_night", DEFAULT_WAKE_VOL_NIGHT))))
-        trig_d = min(
-            max_v, max(0.0, float(data.get("avr_wake_trigger_day", DEFAULT_AVR_WAKE_TRIGGER_DAY)))
+        trig_d = max(
+            wake_d,
+            min(max_v, max(0.0, float(data.get("avr_wake_trigger_day", DEFAULT_AVR_WAKE_TRIGGER_DAY)))),
         )
-        trig_n = min(
-            max_v,
-            max(0.0, float(data.get("avr_wake_trigger_night", DEFAULT_AVR_WAKE_TRIGGER_NIGHT))),
+        trig_n = max(
+            wake_n,
+            min(
+                max_v,
+                max(0.0, float(data.get("avr_wake_trigger_night", DEFAULT_AVR_WAKE_TRIGGER_NIGHT))),
+            ),
         )
         wake_to = max(1.0, min(60.0, float(data.get("avr_wake_timeout_s", DEFAULT_AVR_WAKE_TIMEOUT_S))))
 
@@ -155,7 +159,7 @@ class RoomSpec:
             room_id=room_id,
             name=str(data.get("name") or room_id),
             matrix_zones=zones,
-            icon=str(data.get("icon") or DEFAULT_ICON),
+            icon=str(data.get("icon") or "").strip() or DEFAULT_ICON,
             wake_vol_day=wake_d,
             wake_vol_night=wake_n,
             max_vol=max_v,

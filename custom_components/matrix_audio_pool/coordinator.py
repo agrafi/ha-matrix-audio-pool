@@ -216,6 +216,7 @@ class MatrixAudioPoolCoordinator:
                 async_track_state_change_event(self.hass, avr_entities, self._handle_avr_event)
             )
         self._seed_volumes()
+        self._reconcile_from_hardware()
 
     async def async_stop(self) -> None:
         for unsub in self._unsubs:
@@ -263,6 +264,80 @@ class MatrixAudioPoolCoordinator:
             muted = st.attributes.get("is_volume_muted")
             if isinstance(muted, bool):
                 self._last_muted[room.room_id] = muted
+
+    def _reconcile_from_hardware(self) -> None:
+        """Re-attach rooms already routed on hardware after a Home Assistant restart."""
+        assigned_rooms: set[str] = set()
+        for slot in self.slots:
+            matched: list[str] = []
+            for room in self.rooms:
+                if room.room_id in assigned_rooms:
+                    continue
+                if room.has_avr and room.avr_entity:
+                    if self._is_avr_busy_elsewhere(room):
+                        continue
+                    avr_st = self.hass.states.get(room.avr_entity)
+                    if avr_st is None or avr_st.state in OFF_STATES:
+                        continue
+                    if room.avr_source and avr_st.attributes.get("source") != room.avr_source:
+                        continue
+
+                zone_matched = any(
+                    (zst := self.hass.states.get(zone)) is not None
+                    and zst.state not in OFF_STATES
+                    and self._zone_matches_slot(zst, slot.spec)
+                    for zone in room.matrix_zones
+                )
+                if zone_matched:
+                    matched.append(room.room_id)
+                    assigned_rooms.add(room.room_id)
+
+            if not matched:
+                continue
+
+            slot.members = matched
+            slot.session_seq += 1
+            slot.last_activity = time.monotonic()
+
+            dec_st = self.hass.states.get(slot.spec.decoder_entity)
+            dec_state = dec_st.state if dec_st is not None else MediaPlayerState.IDLE
+            if dec_state == MediaPlayerState.PLAYING:
+                slot.playback_state = MediaPlayerState.PLAYING
+                slot.decoder_seen_playing = True
+                self._cancel_idle_timer(slot)
+            elif dec_state == MediaPlayerState.PAUSED:
+                slot.playback_state = MediaPlayerState.PAUSED
+                self._arm_idle_timer(slot, force=True)
+            else:
+                slot.playback_state = MediaPlayerState.IDLE
+                self._arm_idle_timer(slot, force=True)
+
+            if dec_st is not None and dec_state in (
+                MediaPlayerState.PLAYING,
+                MediaPlayerState.PAUSED,
+            ):
+                attrs = dec_st.attributes
+                slot.media_title = attrs.get("media_title")
+                slot.media_artist = attrs.get("media_artist")
+                slot.media_album_name = attrs.get("media_album_name")
+                dur = attrs.get("media_duration")
+                slot.media_duration = float(dur) if isinstance(dur, (int, float)) else None
+                slot.media_image_url = attrs.get("media_image_url") or attrs.get("entity_picture")
+                pos = attrs.get("media_position")
+                if isinstance(pos, (int, float)):
+                    slot.media_position = float(pos)
+                    pos_at = attrs.get("media_position_updated_at")
+                    if isinstance(pos_at, datetime):
+                        slot.media_position_updated_at = pos_at
+                    elif isinstance(pos_at, str):
+                        slot.media_position_updated_at = dt_util.parse_datetime(pos_at)
+
+            _LOGGER.info(
+                "Reconciled matrix slot %s from hardware (rooms=%s, state=%s)",
+                slot.spec.slot_id,
+                slot.members,
+                slot.playback_state,
+            )
 
     def _is_quiet_hours(self) -> bool:
         if not self.quiet_hours_enabled:
@@ -712,8 +787,8 @@ class MatrixAudioPoolCoordinator:
             if switch_zones:
                 for zone in switch_zones:
                     st = self.hass.states.get(zone)
-                    cur = float(st.attributes.get("volume_level") or 0.0) if st else 0.0
-                    if cur > cap_vol:
+                    raw_vol = st.attributes.get("volume_level") if st else None
+                    if not isinstance(raw_vol, (int, float)) or float(raw_vol) > cap_vol:
                         await self._safe_call(
                             "media_player",
                             "volume_set",
@@ -745,7 +820,7 @@ class MatrixAudioPoolCoordinator:
             return
 
         cur_vol = float(raw_vol)
-        if not settled_on_source and cur_vol > trig:
+        if not settled_on_source and cur_vol > max(trig, targ):
             await self._safe_call(
                 "media_player",
                 "volume_set",
@@ -767,6 +842,22 @@ class MatrixAudioPoolCoordinator:
     async def _wake_avr_and_route_hw(self, room: RoomSpec, spec: PoolSlotSpec) -> None:
         """Fail-closed AVR wake: mute matrix -> wake -> cap -> source -> re-cap -> unmute."""
         assert room.avr_entity is not None
+        st_before = self.hass.states.get(room.avr_entity)
+        was_off = st_before is None or st_before.state in OFF_STATES
+        settled = (
+            not was_off
+            and st_before is not None
+            and (not room.avr_source or st_before.attributes.get("source") == room.avr_source)
+        )
+        if not was_off and not settled:
+            _LOGGER.info(
+                "External AVR %s for '%s' is active on another source (%s); aborting route",
+                room.avr_entity,
+                room.name,
+                st_before.attributes.get("source") if st_before is not None else None,
+            )
+            return
+
         self._avr_waking_until[room.room_id] = time.monotonic() + max(
             25.0, room.avr_wake_timeout_s + 13.0
         )
@@ -776,13 +867,6 @@ class MatrixAudioPoolCoordinator:
 
         matrix_zones = list(room.matrix_zones)
         try:
-            st_before = self.hass.states.get(room.avr_entity)
-            was_off = st_before is None or st_before.state in OFF_STATES
-            settled = (
-                not was_off
-                and st_before is not None
-                and (not room.avr_source or st_before.attributes.get("source") == room.avr_source)
-            )
 
             # 1) Mute matrix line-out zone(s) BEFORE routing when waking/switching
             if not settled and matrix_zones:
@@ -1096,7 +1180,12 @@ class MatrixAudioPoolCoordinator:
             slot.media_content_type = media_type
             slot.media_position = 0.0
             slot.media_position_updated_at = dt_util.utcnow()
-            slot.start_grace_until = time.monotonic() + 30.0
+            member_rooms = [self.rooms_by_id[mid] for mid in slot.members]
+            pre_play_grace_s = (
+                max((r.avr_wake_timeout_s + 10.0 for r in member_rooms if r.has_avr), default=15.0)
+                + DECODER_START_GRACE_S
+            )
+            slot.start_grace_until = time.monotonic() + pre_play_grace_s
             slot.decoder_seen_playing = False
 
             meta = (extra or {}).get("metadata") if isinstance(extra, dict) else None
@@ -1142,6 +1231,10 @@ class MatrixAudioPoolCoordinator:
                 slot.start_grace_until = time.monotonic() + DECODER_START_GRACE_S
 
             await self._ensure_decoder_unity_hw(spec.decoder_entity)
+            async with self._lock:
+                if slot.session_seq != my_seq or slot.is_free:
+                    return
+
             await self._safe_call(
                 "media_player",
                 "play_media",
@@ -1152,9 +1245,14 @@ class MatrixAudioPoolCoordinator:
                     "enqueue": "replace",
                 },
             )
+            need_stop_seq: int | None = None
             async with self._lock:
                 if slot.session_seq == my_seq and not slot.is_free:
                     self._arm_grace_window(slot)
+                elif slot.is_free:
+                    need_stop_seq = slot.session_seq
+            if need_stop_seq is not None:
+                await self._stop_decoder_if_seq(slot, need_stop_seq)
         except Exception:
             rollback_rooms: list[str] = []
             async with self._lock:
@@ -1249,11 +1347,15 @@ class MatrixAudioPoolCoordinator:
             self._clear_standby(room_id)
             slot = self.slot_for_room(room_id)
             if slot is None:
-                if was_standby:
-                    self._notify_rooms([room_id])
-                return
-            affected = list(slot.members)
-            stop_target = self._detach_room_state_locked(room_id)
+                affected: list[str] = [room_id] if was_standby else []
+                stop_target = None
+            else:
+                affected = list(slot.members)
+                stop_target = self._detach_room_state_locked(room_id)
+        if slot is None:
+            if affected:
+                self._notify_rooms(affected)
+            return
         await self._disconnect_room_hw(self.rooms_by_id[room_id], power_off_avr=True)
         if stop_target is not None:
             await self._stop_decoder_if_seq(*stop_target)
@@ -1288,10 +1390,13 @@ class MatrixAudioPoolCoordinator:
             try:
                 await self._route_room_hw(self.rooms_by_id[leader_id], spec)
             except Exception:
+                rb_rooms: list[str] = []
                 async with self._lock:
                     if slot.session_seq == my_seq:
-                        self._detach_slot_state_locked(slot)
-                await self._disconnect_room_hw(self.rooms_by_id[leader_id], power_off_avr=True)
+                        rb_rooms, _ = self._detach_slot_state_locked(slot)
+                if leader_id not in rb_rooms and self.slot_for_room(leader_id) is None:
+                    rb_rooms.append(leader_id)
+                await self._teardown_hw(rb_rooms, None)
                 self._notify_all()
                 raise
 

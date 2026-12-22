@@ -155,7 +155,7 @@ def _room_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
                 "matrix_zones",
                 default=list(d.get("matrix_zones", [])),
             ): EntitySelector(EntitySelectorConfig(domain="media_player", multiple=True)),
-            vol.Optional("icon", default=d.get("icon", DEFAULT_ICON)): IconSelector(),
+            _optional_suggested("icon", d.get("icon") or DEFAULT_ICON): IconSelector(),
             vol.Required(
                 "wake_vol_day",
                 default=float(d.get("wake_vol_day", DEFAULT_WAKE_VOL_DAY)),

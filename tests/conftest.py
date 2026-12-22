@@ -233,6 +233,9 @@ def _install_ha_stubs() -> None:
         async def async_added_to_hass(self) -> None:
             return None
 
+        async def async_will_remove_from_hass(self) -> None:
+            return None
+
         def async_write_ha_state(self) -> None:
             self._write_count = getattr(self, "_write_count", 0) + 1
 
@@ -416,7 +419,7 @@ def _install_ha_stubs() -> None:
 
     class IconSelector:
         def __call__(self, value: Any) -> str:
-            return str(value)
+            return "" if value is None else str(value)
 
     @dataclass
     class NumberSelectorConfig:

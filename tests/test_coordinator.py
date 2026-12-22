@@ -1097,3 +1097,218 @@ async def test_no_enabled_slots_raises_error(hass: Any) -> None:
             await coord.async_play_media("kitchen", "music", "http://1")
     finally:
         await coord.async_stop()
+
+
+async def test_startup_hardware_reconciliation(
+    hass: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_daytime(monkeypatch, 14)
+
+    # Slot 1: actively playing decoder with metadata, kitchen + office routed to Streamer 1
+    hass.states.async_set(
+        "media_player.dec_1",
+        MediaPlayerState.PLAYING,
+        {
+            "media_title": "Live Track",
+            "media_artist": "Live Band",
+            "media_album_name": "Live Album",
+            "media_duration": 200,
+            "entity_picture": "/api/art/live.jpg",
+        },
+    )
+    hass.states.async_set("media_player.z_kitchen", MediaPlayerState.ON, {"source": "Streamer 1"})
+    hass.states.async_set("media_player.z_office", MediaPlayerState.ON, {"source": "Streamer 1"})
+
+    # Slot 2: idle decoder, patio routed to Streamer 2 (orphaned idle zone -> should arm idle timer)
+    hass.states.async_set("media_player.dec_2", MediaPlayerState.IDLE)
+    hass.states.async_set("media_player.z_patio", MediaPlayerState.ON, {"source": "Streamer 2"})
+
+    # TV-busy AVR room whose matrix lineout happens to be ON on Streamer 1 -> MUST be skipped!
+    hass.states.async_set("media_player.z_avr", MediaPlayerState.ON, {"source": "Streamer 1"})
+    hass.states.async_set(
+        "media_player.living_avr",
+        MediaPlayerState.ON,
+        {"source": "TV", "volume_level": 0.40},
+    )
+
+    coord = await _make_coordinator(
+        hass,
+        slots=[
+            _slot_dict("s1", "media_player.dec_1", source_name="Streamer 1"),
+            _slot_dict("s2", "media_player.dec_2", source_name="Streamer 2"),
+        ],
+        rooms=[
+            _room_dict("kitchen", ["media_player.z_kitchen"]),
+            _room_dict("office", ["media_player.z_office"]),
+            _room_dict("patio", ["media_player.z_patio"]),
+            _room_dict(
+                "living_room",
+                ["media_player.z_avr"],
+                avr_entity="media_player.living_avr",
+                avr_source="CBL/SAT",
+            ),
+        ],
+    )
+    try:
+        # Slot 1 reconciled as PLAYING with kitchen & office (NOT TV-busy living_room)
+        s1 = coord.slots[0]
+        assert s1.members == ["kitchen", "office"]
+        assert s1.playback_state == MediaPlayerState.PLAYING
+        assert s1.decoder_seen_playing is True
+        assert s1.idle_timer is None
+        assert s1.media_title == "Live Track"
+        assert s1.media_artist == "Live Band"
+        assert s1.media_image_url == "/api/art/live.jpg"
+        assert coord.slot_for_room("living_room") is None
+
+        # Slot 2 reconciled as IDLE with idle timer armed so orphaned zone auto-offs
+        s2 = coord.slots[1]
+        assert s2.members == ["patio"]
+        assert s2.playback_state == MediaPlayerState.IDLE
+        assert s2.idle_timer is not None
+    finally:
+        await coord.async_stop()
+
+
+async def test_avr_cap_never_raises_volume_when_wake_vol_exceeds_trigger(
+    hass: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from custom_components.matrix_audio_pool.const import RoomSpec
+
+    _set_daytime(monkeypatch, 14)
+
+    # 1) RoomSpec.from_dict raises avr_wake_trigger_* to at least wake_vol_*
+    spec_from_dict = RoomSpec.from_dict(
+        _room_dict(
+            "lr",
+            ["media_player.z_avr"],
+            wake_vol_day=0.40,
+            wake_vol_night=0.30,
+            max_vol=0.60,
+            avr_entity="media_player.living_avr",
+            avr_source="CD",
+            avr_wake_trigger_day=0.20,
+            avr_wake_trigger_night=0.15,
+        )
+    )
+    assert spec_from_dict.avr_wake_trigger_day == 0.40
+    assert spec_from_dict.avr_wake_trigger_night == 0.30
+
+    # 2) Even if RoomSpec is constructed directly with trigger < wake_vol, _cap_avr_volume_hw never raises volume!
+    hass.states.async_set(
+        "media_player.living_avr",
+        MediaPlayerState.ON,
+        {"source": "CD", "volume_level": 0.30},
+    )
+    coord = await _make_coordinator(
+        hass,
+        slots=[_slot_dict("s1", "media_player.dec_1")],
+        rooms=[
+            _room_dict(
+                "living_room",
+                ["media_player.z_avr"],
+                wake_vol_day=0.40,
+                max_vol=0.60,
+                avr_entity="media_player.living_avr",
+                avr_source="CD",
+            )
+        ],
+    )
+    try:
+        direct_room = RoomSpec(
+            room_id="living_room",
+            name="Living Room",
+            matrix_zones=("media_player.z_avr",),
+            wake_vol_day=0.40,
+            wake_vol_night=0.30,
+            max_vol=0.60,
+            avr_entity="media_player.living_avr",
+            avr_source="CD",
+            avr_wake_trigger_day=0.20,
+            avr_wake_trigger_night=0.15,
+        )
+        calls_before = len(hass.services.calls)
+        # Current vol 0.30 > trigger 0.20, but < targ 0.40 -> MUST NOT raise volume to 0.40!
+        await coord._cap_avr_volume_hw(direct_room, settled_on_source=False)
+        assert len(hass.services.calls) == calls_before
+        assert coord._last_volume["living_room"] == 0.30
+    finally:
+        await coord.async_stop()
+
+
+async def test_avr_busy_toctou_aborts_inside_room_lock(
+    hass: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_daytime(monkeypatch, 14)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    hass.states.async_set("media_player.dec_1", MediaPlayerState.IDLE, {"volume_level": 1.0})
+    hass.states.async_set("media_player.z_avr", MediaPlayerState.OFF)
+    hass.states.async_set("media_player.living_avr", MediaPlayerState.OFF)
+
+    coord = await _make_coordinator(
+        hass,
+        slots=[_slot_dict("s1", "media_player.dec_1", source_name="Streamer 1")],
+        rooms=[
+            _room_dict(
+                "living_room",
+                ["media_player.z_avr"],
+                avr_entity="media_player.living_avr",
+                avr_source="CBL/SAT",
+            )
+        ],
+    )
+    try:
+        # Lease room while AVR was off, then AVR turns ON to TV right before _wake_avr_and_route_hw runs!
+        coord.slots[0].members = ["living_room"]
+        hass.states.async_set(
+            "media_player.living_avr",
+            MediaPlayerState.ON,
+            {"source": "TV", "volume_level": 0.45},
+        )
+        calls_before = len(hass.services.calls)
+        await coord._route_room_hw(coord.rooms_by_id["living_room"], coord.slots[0].spec)
+        # Zero hardware calls emitted — AVR on TV was NOT hijacked!
+        assert len(hass.services.calls) == calls_before
+    finally:
+        await coord.async_stop()
+
+
+async def test_fail_closed_switch_zones_when_volume_is_none(
+    hass: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_daytime(monkeypatch, 14)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    hass.states.async_set("media_player.dec_1", MediaPlayerState.IDLE, {"volume_level": 1.0})
+    # Zone is already ON on a different source, with unknown (None) volume_level!
+    hass.states.async_set(
+        "media_player.z_kitchen",
+        MediaPlayerState.ON,
+        {"source": "Other Input", "volume_level": None},
+    )
+
+    coord = await _make_coordinator(
+        hass,
+        slots=[_slot_dict("s1", "media_player.dec_1", source_name="Streamer 1")],
+        rooms=[_room_dict("kitchen", ["media_player.z_kitchen"], max_vol=0.70)],
+    )
+    try:
+        await coord.async_play_media("kitchen", "music", "http://stream")
+        # Fail-closed: volume_set to cap_vol (min(0.55, 0.70) = 0.55) MUST precede select_source!
+        zone_calls = [
+            (s, data)
+            for _, s, data in hass.services.calls
+            if data.get("entity_id") in ("media_player.z_kitchen", ["media_player.z_kitchen"])
+        ]
+        vol_idx = next(
+            i
+            for i, (s, d) in enumerate(zone_calls)
+            if s == "volume_set" and d.get("volume_level") == 0.55
+        )
+        src_idx = next(
+            i
+            for i, (s, d) in enumerate(zone_calls)
+            if s == "select_source" and d.get("source") == "Streamer 1"
+        )
+        assert vol_idx < src_idx
+    finally:
+        await coord.async_stop()

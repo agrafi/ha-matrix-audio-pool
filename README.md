@@ -125,6 +125,15 @@ Matrix Audio Pool is engineered specifically for seamless operation with **Music
 5. **Grouping:** Music Assistant automatically detects Home Assistant native `GROUPING` support (`join_players` / `unjoin_player`) on every Matrix Audio Pool room. Grouping rooms in Music Assistant routes them onto the leader's matrix input with 0 ms stream interruption — even when all physical decoders are currently in use.
 6. **Spotify Connect:** Enable the **Spotify Connect** plugin in Music Assistant and bind it to your Matrix Audio Pool room players (or room groups) so any Spotify app on the LAN can start playback directly in any room, dynamically leasing a free pool slot on demand.
 
+### Tip: Effortless Multi-Room Switching with a Dynamic Sync Group
+
+When grouping individual players ad-hoc in Music Assistant, removing the original leader room can trigger MA's *"Dissolving sync group / Ungroup"* prompt. To tick and untick **any** room freely — including the first room — without dissolving the session:
+
+1. In Music Assistant, go to **Settings → Players → Add Group Player → Sync Group**.
+2. Choose a friendly name (for example, **Whole Home Audio** or **Downstairs**) and select **1 default room** (for example, **Living Room**).
+3. Enable **Dynamic members: ON** in the Sync Group settings.
+4. Start playback on the Sync Group, then check or uncheck any combination of rooms at any time — Matrix Audio Pool seamlessly routes rooms onto the active matrix input and promotes the next leader whenever the first room is unticked, with zero interruption and no ungroup prompt.
+
 ---
 
 ## Reliability & Concurrency Guarantees
